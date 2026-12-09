@@ -8,11 +8,11 @@ plugins {
 }
 
 val protobufVersion = "4.36.1"
-val minestomVersion = "2026.09.12-26.2"
+val minestomVersion = "2026.12.08a-26.4"
 
 group = "ac.thorium"
 // Suffixed with the Minecraft version, as Minestom's own versions are, so each branch publishes its own line.
-version = "1.1.0-" + minestomVersion.substringAfter('-')
+version = "1.2.0-" + minestomVersion.substringAfter('-')
 
 repositories {
     mavenCentral()

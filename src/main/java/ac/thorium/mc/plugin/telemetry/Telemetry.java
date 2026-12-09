@@ -53,10 +53,7 @@ public final class Telemetry {
     private final Map<UUID, PlayerRef> roster = new ConcurrentHashMap<>();
     private final Map<UUID, Player> players = new ConcurrentHashMap<>();
     private final Map<Integer, PlayerRef> byEntityId = new ConcurrentHashMap<>();
-    private final Map<UUID, Teleport> pendingTeleport = new ConcurrentHashMap<>();
     private volatile OutboundCapture outbound;
-
-    private record Teleport(int id, double x, double y, double z) {}
 
     public void setOutbound(OutboundCapture o) { this.outbound = o; }
     private final TransactionTracker transactions = new TransactionTracker(System::nanoTime);
@@ -77,6 +74,7 @@ public final class Telemetry {
         this.conn = conn; this.buffer = buffer; this.world = world; this.compat = compat; this.gate = gate;
         this.pluginVersion = pluginVersion; this.cracked = cracked; this.log = log;
         this.flushIntervalMs = cfg.flushIntervalMs;
+        this.pushCapable = cfg.canPush();
     }
 
     public void start() {
@@ -126,19 +124,6 @@ public final class Telemetry {
 
     public void blockChangeSent(Player p, int x, int y, int z) {
         if (world.enabled()) world.invalidate(WorldSampler.sectionOf(WorldSampler.key(p.getInstance()), x, y, z));
-    }
-
-    public void teleportSent(Player p, int teleportId, double x, double y, double z) {
-        pendingTeleport.put(p.getUuid(), new Teleport(teleportId, x, y, z));
-        teleportSent(p, teleportId);
-    }
-
-    public int confirmsTeleport(Player p, double x, double y, double z) {
-        Teleport t = pendingTeleport.get(p.getUuid());
-        if (t == null) return 0;
-        if (Math.abs(t.x() - x) > 1e-6 || Math.abs(t.y() - y) > 1e-6 || Math.abs(t.z() - z) > 1e-6) return 0;
-        pendingTeleport.remove(p.getUuid());
-        return t.id();
     }
 
     public void teleportSent(Player p, int teleportId) {
@@ -328,7 +313,7 @@ public final class Telemetry {
     public void untrack(Player p) {
         UUID id = p.getUuid();
         roster.remove(id); players.remove(id); buffer.remove(id); transactions.forget(id);
-        byEntityId.remove(p.getEntityId()); pendingTeleport.remove(id);
+        byEntityId.remove(p.getEntityId());
         OutboundCapture o = outbound;
         if (o != null) o.forget(id);
     }
@@ -376,9 +361,15 @@ public final class Telemetry {
 
     public void onDisconnected() { buffer.clear(); world.reset(); }
 
+    private final boolean pushCapable;
+
+    public static List<String> features(boolean push) {
+        return push ? List.of("moderation", "chat", "push") : List.of("moderation", "chat");
+    }
+
     public Hello buildHello() {
         return Hello.newBuilder().setPluginVersion(pluginVersion).setMcVersion(compat.mcVersion()).setSoftware(ServerSoftware.SERVER_SOFTWARE_MINESTOM)
-                .setProtocol(2).addAllRoster(roster.values()).build();
+                .setProtocol(2).addAllRoster(roster.values()).addAllFeatures(features(pushCapable)).build();
     }
 
     public String statusLine() {

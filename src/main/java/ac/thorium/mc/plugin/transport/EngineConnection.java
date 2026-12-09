@@ -349,6 +349,7 @@ public final class EngineConnection {
             case HELLO_ACK: ack = d.getHelloAck(); ackLatch.countDown(); break;
             case VERDICT: safe(() -> handler.onVerdict(d.getVerdict())); break;
             case MITIGATE: safe(() -> handler.onMitigate(d.getMitigate())); break;
+            case MODERATION_RESULT: safe(() -> handler.onModerationResult(d.getModerationResult())); break;
             case CONFIG: safe(() -> handler.onConfig(d.getConfig())); break;
             case CONTROL: onControl(d.getControl()); break;
             default: break;

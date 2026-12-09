@@ -1,5 +1,6 @@
 package ac.thorium.mc.plugin.enforce;
 
+import ac.thorium.mc.plugin.capture.TeleportConfirms;
 import ac.thorium.mc.plugin.compat.ErrorGate;
 import ac.thorium.mc.plugin.compat.ServerCompat;
 import ac.thorium.mc.plugin.config.PluginConfig;
@@ -45,7 +46,7 @@ public final class Mitigator implements Consumer<Mitigate> {
     private final ErrorGate gate;
     private final PluginConfig cfg;
     private final LongSupplier tick;
-    private final Windows windows = new Windows();
+    final Windows windows = new Windows();
 
     public Mitigator(ServerCompat compat, ErrorGate gate, PluginConfig cfg, LongSupplier tick) {
         this.compat = compat; this.gate = gate; this.cfg = cfg; this.tick = tick;
@@ -82,7 +83,14 @@ public final class Mitigator implements Consumer<Mitigate> {
     public void onPacket(PlayerPacketEvent event) {
         UUID id = event.getPlayer().getUuid();
         switch (event.getPacket()) {
-            case ClientTeleportConfirmPacket t -> windows.teleportConfirmed(id);
+            case ClientTeleportConfirmPacket t -> {
+                if (t.teleportId() < 0) { event.setCancelled(true); break; }
+                switch (TeleportConfirms.classify(event.getPlayer(), t.teleportId())) {
+                    case OUTSTANDING -> { if (!event.isCancelled()) windows.teleportConfirmed(id); }
+                    case REPLAY -> cancelIfOpen(event, id);
+                    case STALE -> event.setCancelled(true);
+                }
+            }
             case ClientPlayerPositionPacket t -> cancelIfOpen(event, id);
             case ClientPlayerPositionAndRotationPacket t -> cancelIfOpen(event, id);
             case ClientPlayerRotationPacket t -> cancelIfOpen(event, id);

@@ -42,6 +42,13 @@ class ItemNamesTest {
     }
 
     @Test
+    void toolRulesWithDirectBlockListsCarryTheBlockKeys() {
+        ItemPatch t = ItemNames.patch(ItemStack.of(Material.STICK).with(DataComponents.TOOL, ItemStack.of(Material.SHEARS).get(DataComponents.TOOL)));
+        assertEquals(1, t.getTool());
+        assertTrue(t.getToolRulesList().stream().anyMatch(r -> r.getBlocksList().contains("minecraft:cobweb")), t.toString());
+    }
+
+    @Test
     void serverTagsCarryTheToolTags() {
         ac.thorium.mc.proto.BlockTags tags = ServerTags.blocks();
         assertNotNull(tags);

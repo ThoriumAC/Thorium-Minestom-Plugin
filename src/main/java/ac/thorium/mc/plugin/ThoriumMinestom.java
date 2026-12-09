@@ -5,6 +5,13 @@ import ac.thorium.mc.plugin.capture.EntityTracker;
 import ac.thorium.mc.plugin.capture.OutboundCapture;
 import ac.thorium.mc.plugin.capture.PacketCapture;
 import ac.thorium.mc.plugin.capture.PlayerEvents;
+import ac.thorium.mc.api.ThoriumApi;
+import ac.thorium.mc.plugin.capture.ChatCapture;
+import ac.thorium.mc.plugin.capture.ChatEvents;
+import ac.thorium.mc.plugin.command.ModerationApi;
+import ac.thorium.mc.plugin.command.ModerationClient;
+import ac.thorium.mc.plugin.command.ModerationCommand;
+import ac.thorium.mc.plugin.command.PendingRequests;
 import ac.thorium.mc.plugin.command.ReportCommand;
 import ac.thorium.mc.plugin.command.StatsCommand;
 import ac.thorium.mc.plugin.command.ThoriumCommand;
@@ -15,6 +22,7 @@ import ac.thorium.mc.plugin.config.NetworkSettings;
 import ac.thorium.mc.plugin.config.PluginConfig;
 import ac.thorium.mc.plugin.enforce.Enforcer;
 import ac.thorium.mc.plugin.enforce.Mitigator;
+import ac.thorium.mc.plugin.enforce.MuteCache;
 import ac.thorium.mc.plugin.enforce.StaffAlerts;
 import ac.thorium.mc.plugin.telemetry.SampleBuffer;
 import ac.thorium.mc.plugin.telemetry.Telemetry;
@@ -43,14 +51,18 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Properties;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.function.BiPredicate;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /** Thorium for Minestom. Call {@link #start(Path)} after {@code MinecraftServer.init()}. */
 public final class ThoriumMinestom {
-    public static final String VERSION = "1.1.0";
+    public static final String VERSION = "1.2.0";
     public static final String REPORT = "thorium.report", ALERTS = "thorium.alerts", ADMIN = "thorium.admin";
+    public static final String MODERATOR = "thorium.moderator", MUTE_EXEMPT = "thorium.mute.exempt";
+    public static final List<String> MODERATION_NODES = List.of("thorium.ban", "thorium.tempban", "thorium.unban", "thorium.mute", "thorium.unmute", "thorium.warn", "thorium.kick", "thorium.history");
     public static final Path CONFIG_FILE = Path.of("config", "thorium.properties");
 
     private final Path dataDir;
@@ -61,6 +73,14 @@ public final class ThoriumMinestom {
     private final EntityTracker entityTracker;
     private volatile BiPredicate<Player, String> permissions = ThoriumMinestom::defaultPermission;
     private PluginConfig cfg;
+    private final MuteCache mutes = new MuteCache();
+    private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(r -> { Thread t = new Thread(r, "Thorium-Moderation"); t.setDaemon(true); return t; });
+    private final PendingRequests pending = new PendingRequests(scheduler, PendingRequests.TIMEOUT_MS, () -> cfg.timeoutMessage);
+    private final ModerationClient moderation = new ModerationClient(() -> this.connection, () -> this.telemetry, () -> this.cfg, pending);
+    private final ModerationApi api = new ModerationApi(moderation, mutes);
+    private ChatCapture chatCapture;
+    private ChatEvents muteChat;
+    private EventNode<Event> chatLogNode;
 
     private EventNode<Event> node;
     private NetworkSettings settings;
@@ -84,6 +104,7 @@ public final class ThoriumMinestom {
         MinecraftServer.getCommandManager().register(new ThoriumCommand(t));
         MinecraftServer.getCommandManager().register(new ReportCommand(s -> t.hasPermission(s, REPORT), () -> t.settings, () -> t.connection, () -> t.telemetry));
         MinecraftServer.getCommandManager().register(new StatsCommand(() -> t.connection, () -> t.telemetry));
+        ModerationCommand.registerAll(MinecraftServer.getCommandManager(), t.cfg.takeOverCommands, t::canModerate, t.moderation);
         t.enable();
         return t;
     }
@@ -92,7 +113,16 @@ public final class ThoriumMinestom {
 
     public boolean hasPermission(CommandSender s, String node) { return s instanceof ConsoleSender || s instanceof Player p && permissions.test(p, node); }
 
+    public boolean canModerate(CommandSender s, String node) {
+        return s instanceof ConsoleSender || s instanceof Player p && (permissions.test(p, node) || permissions.test(p, MODERATOR));
+    }
+
+    public boolean muteExempt(Player p) { return permissions.test(p, MUTE_EXEMPT); }
+
+    public ThoriumApi api() { return api; }
+
     static boolean defaultPermission(Player p, String node) {
+        if (MODERATION_NODES.contains(node) || node.equals(MODERATOR) || node.equals(MUTE_EXEMPT)) return p.getPermissionLevel() >= 2;
         return switch (node) {
             case REPORT -> true;
             case ALERTS -> p.getPermissionLevel() >= 2;
@@ -142,7 +172,7 @@ public final class ThoriumMinestom {
     private void startPipeline() {
         SampleBuffer buffer = new SampleBuffer(2048);
         settings = new NetworkSettings();
-        enforcer = new Enforcer(gate, alerts, cfg, settings, log);
+        enforcer = new Enforcer(gate, alerts, cfg, settings, mutes, log);
         world = new WorldMirror();
         ConnectionConfig ccfg = new ConnectionConfig(cfg.gatewayUrl, cfg.devSessionToken, VERSION);
         TokenSource tokens = new SessionAuth(cfg.gatewayUrl, cfg.serverToken, cfg.serverName, VERSION, 10_000);
@@ -161,14 +191,23 @@ public final class ThoriumMinestom {
         node.addListener(PlayerPacketEvent.class, mitigator::onPacket);
         node.addListener(PlayerPacketEvent.class, capture::onPacket);
         node.addListener(PlayerPacketOutEvent.class, outbound::onPacket);
-        node.addListener(PlayerDisconnectEvent.class, e -> mitigator.forget(e.getPlayer().getUuid()));
+        node.addListener(PlayerDisconnectEvent.class, e -> { mitigator.forget(e.getPlayer().getUuid()); mutes.forget(e.getPlayer().getUuid()); });
         node.addListener(ServerTickMonitorEvent.class, e -> compat.onTickTime(e.getTickMonitor().getTickTime()));
+        chatCapture = new ChatCapture(() -> connection, gate);
+        ChatEvents chat = new ChatEvents(mutes, settings, () -> cfg, chatCapture, p -> telemetry.ref(p), this::muteExempt, gate);
+        // Global handler: must run before listeners registered later.
+        muteChat = chat;
+        chat.registerEarly(MinecraftServer.getGlobalEventHandler());
+        chatLogNode = EventNode.all("thorium-chat-log").setPriority(Integer.MAX_VALUE);
+        chat.registerLate(chatLogNode);
+        MinecraftServer.getGlobalEventHandler().addChild(chatLogNode);
         new PlayerEvents(telemetry, capture, gate, settings).register(node);
         activity.register(node);
         worldSampler.register(node);
         MinecraftServer.getGlobalEventHandler().addChild(node);
 
         activity.start();
+        chatCapture.start();
         ActivityEvents a = activity;
         ac.thorium.mc.api.ThoriumStats.bind(a::custom);
         worldSampler.start();
@@ -190,8 +229,11 @@ public final class ThoriumMinestom {
         if (telemetry != null) telemetry.stop();
         ac.thorium.mc.api.ThoriumStats.bind(null);
         if (activity != null) activity.stop();
+        if (chatCapture != null) chatCapture.stop();
+        if (muteChat != null) muteChat.unregisterEarly();
+        if (chatLogNode != null) MinecraftServer.getGlobalEventHandler().removeChild(chatLogNode);
         if (node != null) MinecraftServer.getGlobalEventHandler().removeChild(node);
-        node = null; activity = null; connection = null; telemetry = null; mitigator = null; tickTask = null;
+        muteChat = null; chatLogNode = null; chatCapture = null; node = null; activity = null; connection = null; telemetry = null; mitigator = null; tickTask = null;
         worldSampler = null; world = null;
     }
 
@@ -201,7 +243,7 @@ public final class ThoriumMinestom {
         enable();
     }
 
-    public void stop() { stopPipeline(); }
+    public void stop() { stopPipeline(); scheduler.shutdownNow(); }
 
     public EngineConnection connection() { return connection; }
     public Telemetry telemetry() { return telemetry; }
@@ -219,6 +261,7 @@ public final class ThoriumMinestom {
         }
         @Override public void onConfig(NetworkConfig c) { settings.apply(c); }
         @Override public void onVerdict(Verdict v) { enforcer.accept(v); }
+        @Override public void onModerationResult(ModerationResult r) { moderation.complete(r); }
         @Override public void onMitigate(Mitigate m) { Mitigator mi = mitigator; if (mi != null) mi.accept(m); }
         @Override public void onPolicy(IngestPolicy p) { Telemetry t = telemetry; if (t != null) t.applyPolicy(p); }
         @Override public void onPluginUpdate(PluginUpdate u) { log.warning("Thorium: update available: " + u.getVersion() + " " + u.getDownloadUrl()); }

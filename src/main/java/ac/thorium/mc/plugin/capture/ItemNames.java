@@ -15,7 +15,7 @@ import net.minestom.server.item.component.EnchantmentList;
 import net.minestom.server.item.component.Tool;
 import net.minestom.server.item.component.UseEffects;
 import net.minestom.server.item.enchant.Enchantment;
-import net.minestom.server.registry.RegistryKey;
+import net.minestom.server.registry.Holder;
 
 import java.util.Objects;
 
@@ -75,8 +75,9 @@ public final class ItemNames {
                 b.setToolDefaultSpeed(t.defaultMiningSpeed());
                 for (Tool.Rule r : t.rules()) {
                     ToolRule.Builder rb = ToolRule.newBuilder();
-                    if (r.blocks().key() != null) rb.setTag(r.blocks().key().key().asString());
-                    else for (RegistryKey<Block> k : r.blocks()) rb.addBlocks(k.key().asString());
+                    r.blocks().unwrap().unify(
+                            tag -> rb.setTag(tag.key().asString()),
+                            list -> { for (Holder<Block> h : list) rb.addBlocks((h.isDirect() ? h.asValue().key() : h.asKey().key()).asString()); return rb; });
                     if (r.speed() != null) rb.setHasSpeed(true).setSpeed(r.speed());
                     if (r.correctForDrops() != null) rb.setCorrect(r.correctForDrops() ? 1 : 2);
                     b.addToolRules(rb);

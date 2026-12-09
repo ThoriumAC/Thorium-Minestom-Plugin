@@ -31,9 +31,12 @@ public final class PlayerEvents {
     private final PacketCapture capture;
     private final ErrorGate gate;
     private final NetworkSettings settings;
+    private final ChatEvents chat;
 
-    public PlayerEvents(Telemetry telemetry, PacketCapture capture, ErrorGate gate, NetworkSettings settings) {
-        this.telemetry = telemetry; this.capture = capture; this.gate = gate; this.settings = settings;
+    public PlayerEvents(Telemetry telemetry, PacketCapture capture, ErrorGate gate, NetworkSettings settings) { this(telemetry, capture, gate, settings, null); }
+
+    public PlayerEvents(Telemetry telemetry, PacketCapture capture, ErrorGate gate, NetworkSettings settings, ChatEvents chat) {
+        this.telemetry = telemetry; this.capture = capture; this.gate = gate; this.settings = settings; this.chat = chat;
     }
 
     public void register(EventNode<Event> node) {
