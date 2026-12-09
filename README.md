@@ -7,9 +7,7 @@ Targets Minestom `2026.12.08a-26.4` (Minecraft 26.4), Java 25.
 
 ## Install
 
-Served by [JitPack](https://jitpack.io/#ThoriumAC/Thorium-Minestom-Plugin); no login needed. The
-version is the git tag, which carries the Minecraft version it was built for (`1.2.1-26.4`,
-`1.1.0-1.21.11`); use the one matching your Minestom.
+Served by [JitPack](https://jitpack.io/#ThoriumAC/Thorium-Minestom-Plugin); `1.2.0-26.4`
 
 ```kotlin
 repositories {
@@ -19,7 +17,7 @@ repositories {
 
 dependencies {
     implementation("net.minestom:minestom:2026.12.08a-26.4")
-    implementation("com.github.ThoriumAC:Thorium-Minestom-Plugin:1.2.1-26.4")
+    implementation("com.github.ThoriumAC:Thorium-Minestom-Plugin:1.2.0-26.4")
 }
 ```
 

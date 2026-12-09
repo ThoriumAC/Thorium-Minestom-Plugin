@@ -12,11 +12,11 @@ val minestomVersion = "2026.12.08a-26.4"
 
 group = "ac.thorium"
 // Suffixed with the Minecraft version, as Minestom's own versions are, so each branch publishes its own line.
-version = "1.2.1-" + minestomVersion.substringAfter('-')
+version = "1.2.2-" + minestomVersion.substringAfter('-')
 
 repositories {
-    // JitPack resolves mavenCentral() through a mirror that lags new Minestom releases.
-    maven("https://repo1.maven.org/maven2")
+    // Seeded by scripts/jitpack-seed-minestom.sh: JitPack's Central mirror lags new Minestom releases.
+    mavenLocal { content { includeGroup("net.minestom") } }
     mavenCentral()
 }
 

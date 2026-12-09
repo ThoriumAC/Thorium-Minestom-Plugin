@@ -2,5 +2,7 @@
 # fetches the Java 25 toolchain itself (settings.gradle.kts). CI already ran the tests.
 jdk:
   - openjdk21
+before_install:
+  - ./scripts/jitpack-seed-minestom.sh
 install:
   - ./gradlew publishToMavenLocal -x test
