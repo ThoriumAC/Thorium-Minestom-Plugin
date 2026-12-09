@@ -10,6 +10,7 @@ import ac.thorium.mc.proto.TextKind;
 import net.minestom.server.coordinate.Point;
 import net.minestom.server.coordinate.Pos;
 import net.minestom.server.entity.Player;
+import net.minestom.server.entity.PlayerHand;
 import net.minestom.server.event.player.PlayerPacketEvent;
 import net.minestom.server.item.ItemStack;
 import net.minestom.server.network.packet.PacketVanilla;
@@ -76,7 +77,7 @@ public final class PacketCapture {
                     f.x, f.y, f.z, f.yaw, f.pitch, 0, 0, 0, 0, false, false));
             case ClientInteractEntityPacket w -> telemetry.sample(p, SampleFactory.combat(CombatInteract.COMBAT_INTERACT_INTERACT_AT, w.targetId(), telemetry.refFor(w.targetId()),
                     f.x, f.y, f.z, f.yaw, f.pitch, w.location().x(), w.location().y(), w.location().z(), w.hand().ordinal(), true, w.usingSecondaryAction()));
-            case ClientAnimationPacket w -> telemetry.sample(p, SampleFactory.swing(w.hand().ordinal()));
+            case ClientPunchPacket w -> telemetry.sample(p, SampleFactory.swing(PlayerHand.MAIN.ordinal()));
             case ClientPlayerActionPacket w -> {
                 Point bp = w.blockPosition();
                 telemetry.sample(p, SampleFactory.block(diggingAction(w.status()), bp.blockX(), bp.blockY(), bp.blockZ(), w.blockFace().ordinal(),
@@ -106,18 +107,29 @@ public final class PacketCapture {
             case ClientNameItemPacket w -> telemetry.sample(p, SampleFactory.text(TextKind.TEXT_KIND_NAME_ITEM, textLen(w.itemName()), 0, false));
             case ClientPluginMessagePacket w -> onPluginMessage(w, p);
             case ClientPongPacket w -> telemetry.transactionAck(p, w.id());
-            case ClientTeleportConfirmPacket w -> telemetry.teleportConfirmed(p, w.teleportId());
+            case ClientTeleportConfirmPacket w -> {
+                if (w.teleportId() < 0) return; // Our ids are negative; never ACK one.
+                telemetry.teleportConfirmed(p, w.teleportId());
+                TeleportConfirms.Kind kind = TeleportConfirms.classify(p, w.teleportId());
+                if (kind != TeleportConfirms.Kind.STALE && !cancelled) {
+                    Pos c = w.position();
+                    onFlying(p, c, true, c.yaw(), c.pitch(), true, false, false, cancelled, kind == TeleportConfirms.Kind.OUTSTANDING ? w.teleportId() : 0);
+                }
+            }
             default -> telemetry.sample(p, SampleFactory.other(packetId(packet), packet.getClass().getSimpleName()));
         }
     }
 
     private void onFlying(Player p, Point pos, boolean hasPos, float yaw, float pitch, boolean rot, boolean onGround, boolean collision, boolean cancelled) {
+        onFlying(p, pos, hasPos, yaw, pitch, rot, onGround, collision, cancelled, 0);
+    }
+
+    private void onFlying(Player p, Point pos, boolean hasPos, float yaw, float pitch, boolean rot, boolean onGround, boolean collision, boolean cancelled, int teleportId) {
         Flags f = flags(p);
         if (hasPos) { f.x = pos.x(); f.y = pos.y(); f.z = pos.z(); f.hasPos = true; entities.viewerAt(p.getUuid(), f.x, f.y, f.z); }
         if (rot) { f.yaw = yaw; f.pitch = pitch; }
         if (!hasPos && rot) { telemetry.sample(p, SampleFactory.rotation(yaw, pitch, onGround)); return; }
         double x = hasPos ? pos.x() : 0, y = hasPos ? pos.y() : 0, z = hasPos ? pos.z() : 0;
-        int teleportId = hasPos ? telemetry.confirmsTeleport(p, x, y, z) : 0;
         telemetry.sample(p, SampleFactory.movement(x, y, z, yaw, pitch, hasPos, rot, onGround, collision, teleportId, cancelled));
     }
 
@@ -127,14 +139,14 @@ public final class PacketCapture {
 
     private static int textLen(String s) { return s == null ? 0 : s.length(); }
 
-    private static BlockAction diggingAction(ClientPlayerActionPacket.Status s) {
+    static BlockAction diggingAction(ClientPlayerActionPacket.Status s) {
         return switch (s) {
             case STARTED_DIGGING -> BlockAction.BLOCK_ACTION_DIG_START;
             case CANCELLED_DIGGING -> BlockAction.BLOCK_ACTION_DIG_ABORT;
             case FINISHED_DIGGING -> BlockAction.BLOCK_ACTION_DIG_FINISH;
             case DROP_ITEM -> BlockAction.BLOCK_ACTION_DROP_ITEM;
             case DROP_ITEM_STACK -> BlockAction.BLOCK_ACTION_DROP_STACK;
-            case UPDATE_ITEM_STATE -> BlockAction.BLOCK_ACTION_RELEASE_USE_ITEM;
+            case UPDATE_ITEM_STATE, CANCEL_USE_ITEM -> BlockAction.BLOCK_ACTION_RELEASE_USE_ITEM;
             case SWAP_ITEM_HAND -> BlockAction.BLOCK_ACTION_SWAP_HANDS;
             default -> BlockAction.BLOCK_ACTION_UNSPECIFIED;
         };

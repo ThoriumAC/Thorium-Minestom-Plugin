@@ -11,6 +11,7 @@ public interface DownstreamHandler {
     void onHelloAck(HelloAck ack);
     void onVerdict(Verdict verdict);
     void onMitigate(Mitigate mitigate);
+    default void onModerationResult(ac.thorium.mc.proto.ModerationResult result) {}
     default void onConfig(NetworkConfig config) {}
     void onPolicy(IngestPolicy policy);
     void onPluginUpdate(PluginUpdate update);

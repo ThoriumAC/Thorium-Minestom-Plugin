@@ -17,6 +17,7 @@ import net.minestom.server.item.ItemStack;
 import net.minestom.server.network.packet.server.ServerPacket;
 import net.minestom.server.network.packet.server.common.KeepAlivePacket;
 import net.minestom.server.network.packet.server.play.*;
+import net.minestom.server.network.packet.server.play.data.VecDelta;
 import net.minestom.server.registry.RegistryKey;
 import net.minestom.server.world.DimensionType;
 
@@ -110,11 +111,15 @@ public final class OutboundCapture {
                 fenced(p, Outbound.newBuilder().setEntitySpawn(b));
             }
             case EntityTeleportPacket w -> move(p, w.entityId(), w.position(), true, w.position().yaw(), w.position().pitch(), w.onGround(), false);
-            case EntityPositionSyncPacket w -> move(p, w.entityId(), w.position(), true, w.yaw(), w.pitch(), w.onGround(), false);
-            case EntityPositionAndRotationPacket w -> move(p, w.entityId(), new net.minestom.server.coordinate.Vec(w.deltaX() / DELTA_SCALE, w.deltaY() / DELTA_SCALE, w.deltaZ() / DELTA_SCALE),
+            case EntityPositionSyncPacket w -> move(p, w.entityId(), w.position().endPosition(), true, w.yaw(), w.pitch(), w.onGround(), false);
+            case EntityPositionAndRotationPacket w -> move(p, w.entityId(), delta(w.delta()),
                     true, w.yaw(), w.pitch(), w.onGround(), true);
-            case EntityPositionPacket w -> move(p, w.entityId(), new net.minestom.server.coordinate.Vec(w.deltaX() / DELTA_SCALE, w.deltaY() / DELTA_SCALE, w.deltaZ() / DELTA_SCALE),
+            case EntityPositionPacket w -> move(p, w.entityId(), delta(w.delta()),
                     false, 0, 0, w.onGround(), true);
+            case EntityImpulsePacket w -> {
+                if (w.entityId() != self && !entities.contains(viewer, w.entityId())) return;
+                fenced(p, Outbound.newBuilder().setEntityImpulse(EntityImpulseOut.newBuilder().setId(w.entityId()).setDelta(vec(w.impulse()))));
+            }
             case EntityVelocityPacket w -> {
                 if (w.entityId() != self && !entities.contains(viewer, w.entityId())) return;
                 fenced(p, Outbound.newBuilder().setEntityVelocity(EntityVelocityOut.newBuilder().setId(w.entityId()).setVelocity(vec(w.velocity()))));
@@ -170,7 +175,7 @@ public final class OutboundCapture {
                 Point pos = w.position();
                 telemetry.outbound(p, Outbound.newBuilder().setPlayerPosition(PlayerPosition.newBuilder().setTeleportId(w.teleportId())
                         .setPosition(vec(pos)).setLook(Look.newBuilder().setYaw(w.yaw()).setPitch(w.pitch())).setRelativeFlags(w.flags())));
-                telemetry.teleportSent(p, w.teleportId(), pos.x(), pos.y(), pos.z());
+                telemetry.teleportSent(p, w.teleportId());
             }
             case PlayerAbilitiesPacket w -> fenced(p, Outbound.newBuilder().setPlayerAbilities(PlayerAbilities.newBuilder()
                     .setInvulnerable((w.flags() & 0x01) != 0).setFlying((w.flags() & 0x02) != 0).setMayFly((w.flags() & 0x04) != 0)
@@ -198,10 +203,7 @@ public final class OutboundCapture {
             case HeldItemChangePacket w -> fenced(p, Outbound.newBuilder().setHeldSlot(HeldSlotOut.newBuilder().setSlot(w.slot())));
             case SetCooldownPacket w -> fenced(p, Outbound.newBuilder().setCooldown(Cooldown.newBuilder().setItem(w.cooldownGroup()).setTicks(w.cooldownTicks())));
             case ExplosionPacket w -> {
-                ExplosionOut.Builder b = ExplosionOut.newBuilder().setPosition(vec(w.center())).setStrength(w.radius());
-                Point k = w.playerKnockback();
-                if (k != null && (k.x() != 0 || k.y() != 0 || k.z() != 0)) b.setMotion(vec(k));
-                fenced(p, Outbound.newBuilder().setExplosion(b));
+                fenced(p, Outbound.newBuilder().setExplosion(ExplosionOut.newBuilder().setPosition(vec(w.center())).setStrength(w.radius())));
             }
             case UpdateHealthPacket w -> fenced(p, Outbound.newBuilder().setHealth(Health.newBuilder().setHealth(w.health()).setFood(w.food()).setSaturation(w.foodSaturation())));
             case KeepAlivePacket w -> telemetry.outbound(p, Outbound.newBuilder().setKeepAlive(KeepAliveOut.newBuilder().setId(w.id())));
@@ -231,6 +233,16 @@ public final class OutboundCapture {
                     .setSize(w.oldDiameter()).setNewSize(w.newDiameter()).setLerpMs(w.speed())));
             default -> { }
         }
+    }
+
+    static net.minestom.server.coordinate.Vec delta(VecDelta d) {
+        long x = 0, y = 0, z = 0;
+        switch (d) {
+            case VecDelta.Linear l -> { x = l.deltaX(); y = l.deltaY(); z = l.deltaZ(); }
+            case VecDelta.Stepped s -> { for (VecDelta.Step t : s.steps()) { x += t.deltaX(); y += t.deltaY(); z += t.deltaZ(); } }
+            default -> { }
+        }
+        return new net.minestom.server.coordinate.Vec(x / DELTA_SCALE, y / DELTA_SCALE, z / DELTA_SCALE);
     }
 
     private void move(Player p, int id, Point to, boolean look, float yaw, float pitch, boolean ground, boolean relative) {
